@@ -1,0 +1,115 @@
+diff --git a/src/kext/AirportRTW88.cpp b/src/kext/AirportRTW88.cpp
+index 309e116..d078dca 100644
+--- a/src/kext/AirportRTW88.cpp
++++ b/src/kext/AirportRTW88.cpp
+@@ -250,15 +250,50 @@ bool AirportRTW88::failStart(IOService *provider, const char *reason)
+ 
+ bool AirportRTW88::setupInterrupt()
+ {
+-    _intrSrc = IOInterruptEventSource::interruptEventSource(
+-        this,
+-        OSMemberFunctionCast(IOInterruptEventSource::Action,
+-                             this, &AirportRTW88::handleInterrupt),
+-        _pciDev, 0);
++    /* Interrupt vector selection.
++     *
++     * Index 0 is the legacy INTx pin.  On AMD/Ryzen hosts the ACPI route for
++     * this slot resolves through io-apic-1, the PCI command register keeps
++     * Interrupt Disable (bit 10) asserted, and the ISR is never entered even
++     * though the chip raises its HIMR/HISR bits.  The result is a controller
++     * that reports a working radio but never completes a scan: TX descriptors
++     * are never reclaimed (the BE ring fills, rtw_hci_tx_write returns
++     * -ENOSPC) and the firmware's C2H reports are never read.
++     *
++     * Index 1 is the MSI vector bound to the device and does deliver.  Probe
++     * both so the log records which vectors the platform exposes, prefer the
++     * messaged one, and fall back to the legacy pin when the provider offers
++     * only one source (Intel hosts, other chipsets). */
++    int type0 = 0, type1 = 0;
++    IOReturn r0 = _pciDev ? _pciDev->getInterruptType(0, &type0) : kIOReturnError;
++    IOReturn r1 = _pciDev ? _pciDev->getInterruptType(1, &type1) : kIOReturnError;
++
++    int order[2];
++    int orderCount = 0;
++    /* Try the messaged vector first, then the legacy pin.  Registration for an
++     * index the provider does not expose returns NULL, so the fallback covers
++     * hosts that only have the pin without needing to classify the platform. */
++    order[orderCount++] = 1;
++    order[orderCount++] = 0;
++
++    IOLog("AirPort_RTW88: interrupt vectors idx0=%s idx1=%s\n",
++          (r0 == kIOReturnSuccess) ? ((type0 & kIOInterruptTypePCIMessaged) ? "msi" : "intx") : "absent",
++          (r1 == kIOReturnSuccess) ? ((type1 & kIOInterruptTypePCIMessaged) ? "msi" : "intx") : "absent");
++
++    for (int i = 0; i < orderCount && !_intrSrc; i++) {
++        _intrSrc = IOInterruptEventSource::interruptEventSource(
++            this,
++            OSMemberFunctionCast(IOInterruptEventSource::Action,
++                                 this, &AirportRTW88::handleInterrupt),
++            _pciDev, order[i]);
++        if (_intrSrc)
++            _intrIndex = order[i];
++    }
+     if (!_intrSrc) {
+         IOLog("AirportRTW88: failed to create interrupt event source\n");
+         return false;
+     }
++    IOLog("AirPort_RTW88: interrupt source registered on vector %d\n", _intrIndex);
+     if (_workLoop->addEventSource(_intrSrc) != kIOReturnSuccess) {
+         _intrSrc->release();
+         _intrSrc = nullptr;
+@@ -270,6 +305,11 @@ bool AirportRTW88::setupInterrupt()
+ void AirportRTW88::handleInterrupt(IOInterruptEventSource *src, int count)
+ {
+     (void)src; (void)count;
++    /* First few ISR entries are logged so "radio works but nothing completes"
++     * can be told apart from "the interrupt never arrives". */
++    unsigned int n = __atomic_add_fetch(&_intrCount, 1, __ATOMIC_RELAXED);
++    if (n <= 5)
++        IOLog("AirPort_RTW88: interrupt #%u on vector %d\n", n, _intrIndex);
+     /* Controller workloop is a safe thread context. Retire DMA descriptors
+      * deferred by a previous IRQ/NAPI pass before handling more traffic. */
+     if (preemption_enabled())
+diff --git a/src/kext/AirportRTW88.hpp b/src/kext/AirportRTW88.hpp
+index 211ef0c..322bbf0 100644
+--- a/src/kext/AirportRTW88.hpp
++++ b/src/kext/AirportRTW88.hpp
+@@ -295,6 +295,8 @@ private:
+     IOMemoryMap             *_mmioMap      = nullptr;
+     volatile void           *_mmioBase     = nullptr;
+     IOInterruptEventSource  *_intrSrc      = nullptr;
++    int                     _intrIndex     = 0;   /* vector actually registered */
++    unsigned int            _intrCount     = 0;   /* ISR entries, for diagnostics */
+     struct pci_dev          *_compatPciDev = nullptr;
+ 
+     bool setupInterrupt();
+diff --git a/src/kext/RTW88PCIDevice.cpp b/src/kext/RTW88PCIDevice.cpp
+index 8550d68..2655ed0 100644
+--- a/src/kext/RTW88PCIDevice.cpp
++++ b/src/kext/RTW88PCIDevice.cpp
+@@ -463,11 +463,24 @@ void RTW88PCIDevice::teardown()
+ 
+ bool RTW88PCIDevice::setupInterrupt()
+ {
++    /* Index 0 is the legacy INTx pin, which is never delivered on AMD/Ryzen
++     * hosts (ACPI route + PCI Interrupt Disable both defeat it).  Index 1 is
++     * the MSI vector bound to the device.  Prefer it, fall back to the pin. */
++    int type1 = 0;
++    bool tryMsi = _pciDev && _pciDev->getInterruptType(1, &type1) == kIOReturnSuccess;
++
+     _intrSrc = IOInterruptEventSource::interruptEventSource(
+         this,
+         OSMemberFunctionCast(IOInterruptEventSource::Action,
+                              this, &RTW88PCIDevice::handleInterrupt),
+-        _pciDev, 0);
++        _pciDev, tryMsi ? 1 : 0);
++
++    if (!_intrSrc && tryMsi)
++        _intrSrc = IOInterruptEventSource::interruptEventSource(
++            this,
++            OSMemberFunctionCast(IOInterruptEventSource::Action,
++                                 this, &RTW88PCIDevice::handleInterrupt),
++            _pciDev, 0);
+ 
+     if (!_intrSrc) {
+         IOLog("rtw88: failed to create interrupt event source\n");
