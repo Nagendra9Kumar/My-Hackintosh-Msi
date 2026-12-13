@@ -316,6 +316,42 @@
 				<key>Arch</key>
 				<string>Any</string>
 				<key>BundlePath</key>
+				<string>BlueToolFixup.kext</string>
+				<key>Comment</key>
+				<string>Allow third-party (non-Broadcom) Bluetooth on macOS 12+</string>
+				<key>Enabled</key>
+				<true/>
+				<key>ExecutablePath</key>
+				<string>Contents/MacOS/BlueToolFixup</string>
+				<key>MaxKernel</key>
+				<string></string>
+				<key>MinKernel</key>
+				<string>21.0.0</string>
+				<key>PlistPath</key>
+				<string>Contents/Info.plist</string>
+			</dict>
+			<dict>
+				<key>Arch</key>
+				<string>Any</string>
+				<key>BundlePath</key>
+				<string>Real88BT.kext</string>
+				<key>Comment</key>
+				<string>RTL8822CE USB Bluetooth 0bda:b00c firmware loader</string>
+				<key>Enabled</key>
+				<true/>
+				<key>ExecutablePath</key>
+				<string>Contents/MacOS/Real88BT</string>
+				<key>MaxKernel</key>
+				<string></string>
+				<key>MinKernel</key>
+				<string>21.0.0</string>
+				<key>PlistPath</key>
+				<string>Contents/Info.plist</string>
+			</dict>
+			<dict>
+				<key>Arch</key>
+				<string>Any</string>
+				<key>BundlePath</key>
 				<string>VirtualSMC.kext</string>
 				<key>Comment</key>
 				<string>V1.3.4</string>
@@ -426,7 +462,7 @@
 				<key>BundlePath</key>
 				<string>AirPort_RTW88.kext</string>
 				<key>Comment</key>
-				<string>RTL8822CE WiFi 10ec:c822 (AirPort_RTW88 2.0.1, native IO80211)</string>
+				<string>RTL8822CE WiFi 10ec:c822 (AirPort_RTW88 2.0.0 + MSI interrupt fix, native IO80211)</string>
 				<key>Enabled</key>
 				<true/>
 				<key>ExecutablePath</key>
